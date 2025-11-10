@@ -1,0 +1,56 @@
+services:
+  db:
+    image: postgres:16
+    container_name: db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: zalo_store
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+
+  minio:
+    image: quay.io/minio/minio:RELEASE.2024-05-28T17-19-04Z
+    container_name: minio
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: minio12345
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio-data:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+
+  backup:
+    image: alpine:3.20
+    container_name: backup
+    restart: unless-stopped
+    env_file:
+      - ./.env
+    environment:
+      RCLONE_CONFIG: /root/rclone.conf
+    depends_on:
+      - db
+      - minio
+    volumes:
+      - ./backups:/backups
+      - ./backup.sh:/backup.sh:ro
+      - ./rclone.conf:/root/rclone.conf:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command: |
+      apk add --no-cache postgresql16-client curl tar gzip openssl unzip && \
+      curl -sLO https://downloads.rclone.org/rclone-current-linux-amd64.zip && \
+      unzip -q rclone-current-linux-amd64.zip && \
+      cp rclone-*/rclone /usr/local/bin/ && rm -rf rclone-* && \
+      curl -sLO https://dl.min.io/client/mc/release/linux-amd64/mc && chmod +x mc && mv mc /usr/local/bin/ && \
+      printf 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n0 2 * * * /backup.sh >> /var/log/backup.log 2>&1\n' | crontab - && \
+      crond -f
+
+volumes:
+  postgres-data:
+  minio-data:
